@@ -55,6 +55,27 @@ public final class ComponentEngine {
     /// A closure that adjusts the content offset after the layout is finished, but before any view is rendered.
     public var nextContentOffsetAdjustFn: (() -> CGPoint)?
 
+    /// Whether a new engine snaps the frames of the views it places to whole pixels. Off by default.
+    ///
+    /// An engine made by UIComponent itself, such as the one inside a `.view()`, takes this value, so turning it on
+    /// here turns it on everywhere. Set it before any view is rendered.
+    public static var defaultSnapsToPixels = false
+
+    /// Whether this engine snaps the frames of the views it places to whole pixels.
+    ///
+    /// Layout often lands views between pixels: a text's measured height, a stack that spreads its items evenly, an
+    /// item centered in an odd space. Core Animation then draws a rounded view's corners where the view really is but
+    /// cuts its edges at whole pixels, so a circle between pixels loses a sliver on its right or bottom. With this on,
+    /// each view's origin goes to the nearest pixel and its size is rounded up to whole pixels, never down, so what was
+    /// measured to fit (a line of text) still fits. Layout itself is unchanged: only the frames given to views move,
+    /// by less than a pixel. Starts as `defaultSnapsToPixels`.
+    public var snapsToPixels = ComponentEngine.defaultSnapsToPixels {
+        didSet {
+            guard snapsToPixels != oldValue else { return }
+            setNeedsRender()
+        }
+    }
+
     /// Toggle to use the pre-IDDiff render pipeline.
     public var useLegacyRenderingMode = false {
         didSet { setNeedsRender() }
@@ -278,9 +299,15 @@ public final class ComponentEngine {
         isRendering = true
 
         animator.willUpdate(hostingView: view)
-        let newVisibleRenderables = renderNode._visibleRenderablesWithUniqueIDs(in: visibleFrame)
+        var newVisibleRenderables = renderNode._visibleRenderablesWithUniqueIDs(in: visibleFrame)
         // Some render nodes update size while collecting visible renderables.
         contentSize = renderNode.size * zoomScale
+        if snapsToPixels {
+            let pixelsPerPoint = pixelScale(of: view) * zoomScale
+            for index in newVisibleRenderables.indices {
+                newVisibleRenderables[index].frame = newVisibleRenderables[index].frame.snappedToPixels(scale: pixelsPerPoint)
+            }
+        }
 
         let newViews: [UIView] = if useLegacyRenderingMode {
             performLegacyRender(
@@ -301,6 +328,15 @@ public final class ComponentEngine {
         lastRenderBounds = bounds
         needsRender = false
         isRendering = false
+    }
+
+    /// The number of pixels in a point where `view` is shown.
+    private func pixelScale(of view: UIView) -> CGFloat {
+        if let window = view.window {
+            return window.screen.scale
+        }
+        let traitScale = view.traitCollection.displayScale
+        return traitScale > 0 ? traitScale : UIScreen.main.scale
     }
 
     // MARK: - Cached State
@@ -396,5 +432,26 @@ extension ComponentEngine {
         } else {
             return false
         }
+    }
+}
+
+extension CGRect {
+    /// This frame with its origin on the nearest pixel and its size rounded up to whole pixels.
+    /// - Parameter scale: Pixels per point.
+    func snappedToPixels(scale: CGFloat) -> CGRect {
+        guard scale > 0, origin.x.isFinite, origin.y.isFinite, size.width.isFinite, size.height.isFinite else {
+            return self
+        }
+        // A size a hair over a whole pixel, from floating point, stays at that pixel rather than taking another.
+        let tolerance: CGFloat = 0.001
+        func roundedUp(_ length: CGFloat) -> CGFloat {
+            (length * scale - tolerance).rounded(.up) / scale
+        }
+        return CGRect(
+            x: (origin.x * scale).rounded() / scale,
+            y: (origin.y * scale).rounded() / scale,
+            width: roundedUp(size.width),
+            height: roundedUp(size.height)
+        )
     }
 }
