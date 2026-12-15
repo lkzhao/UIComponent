@@ -33,14 +33,17 @@ public enum TextContent {
     }
 
     func apply(to label: UILabel) {
+        // Setting `text` while a label shows attributed text makes that text's paragraph style (line spacing, line
+        // height, alignment, line breaks) the label's own, and the label then gives it to any attributed text set later
+        // that has no paragraph style of its own: a reused label draws taller than the text was measured, and its last
+        // line is cut. Clearing the attributed text first lets that style go.
+        label.attributedText = nil
         switch self {
         case .string(let string, let font):
-            label.attributedText = nil
             label.font = font
             label.text = string
         case .attributedString(let string):
             label.font = nil
-            label.text = nil
             label.attributedText = string
         }
     }
