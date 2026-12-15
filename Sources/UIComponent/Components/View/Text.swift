@@ -150,6 +150,7 @@ public struct Text: Component {
         case .attributedString(let string):
             attributedString = string
         }
+        let measuredString = attributedString.breakingHangulAsLabels()
 
         if numberOfLines != 0 || isSwiftAttributedString {
             // Slower route
@@ -161,7 +162,7 @@ public struct Text: Component {
             let layoutManager = NSLayoutManager()
             layoutManager.usesFontLeading = false
             textStorage.addLayoutManager(layoutManager)
-            textStorage.setAttributedString(attributedString)
+            textStorage.setAttributedString(measuredString)
             let textContainer = NSTextContainer(size: constraint.maxSize)
             textContainer.lineFragmentPadding = 0
             textContainer.lineBreakMode = lineBreakMode
@@ -180,7 +181,7 @@ public struct Text: Component {
             )
         } else {
             // Faster route
-            let size = attributedString.boundingRect(with: constraint.maxSize,
+            let size = measuredString.boundingRect(with: constraint.maxSize,
                                                      options: [.usesLineFragmentOrigin],
                                                      context: nil).size
             return TextRenderNode(
@@ -265,5 +266,38 @@ public struct TextRenderNode: RenderNode {
         label.numberOfLines = numberOfLines
         label.lineBreakMode = lineBreakMode
         content.apply(to: label)
+    }
+}
+
+extension NSAttributedString {
+    /// A `UILabel` breaks Korean between words (its `lineBreakStrategy` is `.standard`), while text that's measured
+    /// breaks it at any character unless its paragraph style says otherwise. Measured that way, Korean can take fewer
+    /// lines than the label draws, and the last one is cut off.
+    ///
+    /// This returns the string to measure: its Korean breaks as the label will break it. A label follows the paragraph
+    /// style of text that has one, so that text is left as it is. Text without Korean is returned unchanged.
+    func breakingHangulAsLabels() -> NSAttributedString {
+        guard #available(iOS 14.0, tvOS 14.0, *), string.containsHangul else { return self }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakStrategy = .hangulWordPriority
+        let result = NSMutableAttributedString(attributedString: self)
+        enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: length)) { value, range, _ in
+            if value == nil {
+                result.addAttribute(.paragraphStyle, value: style, range: range)
+            }
+        }
+        return result
+    }
+}
+
+extension String {
+    /// Whether any of it is Korean: a Hangul syllable or jamo.
+    var containsHangul: Bool {
+        utf16.contains { unit in
+            switch unit {
+            case 0xAC00...0xD7FF, 0x1100...0x11FF, 0x3130...0x318F, 0xA960...0xA97F: return true
+            default: return false
+            }
+        }
     }
 }
